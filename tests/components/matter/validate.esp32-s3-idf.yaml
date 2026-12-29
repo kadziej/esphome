@@ -1,0 +1,15 @@
+# Everything that has a default is left out
+esp32:
+  toolchain: esp-idf
+
+matter:
+  endpoints:
+    - switch: matter_only_switch
+
+switch:
+  - platform: template
+    id: matter_only_switch
+    optimistic: true
+
+packages:
+  wifi: !include wifi.yaml

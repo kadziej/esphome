@@ -1,0 +1,13 @@
+esp32:
+  toolchain: esp-idf
+
+ethernet:
+  type: LAN8720
+  mdc_pin: 23
+  mdio_pin: 18
+  clk:
+    pin: 17
+    mode: CLK_OUT
+
+packages:
+  matter: !include common.yaml

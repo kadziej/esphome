@@ -1,0 +1,116 @@
+# Component-only config, used by all tests. The entities are templates, so no pins or buses are needed.
+esphome:
+  on_boot:
+    - if:
+        condition:
+          matter.is_commissioned:
+        then:
+          - matter.open_commissioning_window:
+              timeout: 5min
+          - matter.open_commissioning_window: matter_device
+        else:
+          - matter.factory_reset:
+
+matter:
+  id: matter_device
+  vendor_name: ESPHome
+  product_name: Test device
+  passcode: 20202021
+  discriminator: 3840
+  endpoints:
+    - light: matter_rgb_light
+    - switch: matter_switch
+      device_type: on_off_light
+    - sensor: matter_temperature
+    - sensor: matter_humidity
+    - sensor: matter_illuminance
+    - sensor: matter_pressure
+    - sensor: matter_flow
+    - binary_sensor: matter_door
+    - binary_sensor: matter_motion
+    - binary_sensor: matter_rain
+      device_type: rain_sensor
+    - cover: matter_cover
+    - lock: matter_lock
+    - fan: matter_fan
+      endpoint_id: 20
+
+output:
+  - platform: template
+    id: matter_output
+    type: float
+    write_action:
+      - lambda: (void) state;
+
+light:
+  - platform: rgbww
+    id: matter_rgb_light
+    name: Matter light
+    red: matter_output
+    green: matter_output
+    blue: matter_output
+    cold_white: matter_output
+    warm_white: matter_output
+    cold_white_color_temperature: 153 mireds
+    warm_white_color_temperature: 500 mireds
+
+switch:
+  - platform: template
+    id: matter_switch
+    optimistic: true
+
+sensor:
+  - platform: template
+    id: matter_temperature
+    device_class: temperature
+    unit_of_measurement: °F
+  - platform: template
+    id: matter_humidity
+    device_class: humidity
+    unit_of_measurement: "%"
+  - platform: template
+    id: matter_illuminance
+    device_class: illuminance
+    unit_of_measurement: lx
+  - platform: template
+    id: matter_pressure
+    device_class: atmospheric_pressure
+    unit_of_measurement: hPa
+  - platform: template
+    id: matter_flow
+    device_class: volume_flow_rate
+    unit_of_measurement: L/min
+
+binary_sensor:
+  - platform: template
+    id: matter_door
+    device_class: door
+  - platform: template
+    id: matter_motion
+    device_class: motion
+  - platform: template
+    id: matter_rain
+
+cover:
+  - platform: template
+    id: matter_cover
+    name: Matter cover
+    has_position: true
+    optimistic: true
+    tilt_action:
+      - lambda: (void) tilt;
+    tilt_lambda: return 0.5f;
+
+lock:
+  - platform: template
+    id: matter_lock
+    name: Matter lock
+    optimistic: true
+
+fan:
+  - platform: template
+    id: matter_fan
+    name: Matter fan
+    speed_count: 4
+    has_oscillating: true
+    has_direction: true

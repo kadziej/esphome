@@ -1,0 +1,6 @@
+esp32:
+  toolchain: esp-idf
+
+packages:
+  wifi: !include wifi.yaml
+  matter: !include common.yaml
