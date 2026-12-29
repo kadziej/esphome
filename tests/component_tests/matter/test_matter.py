@@ -7,8 +7,14 @@ from typing import Any
 import pytest
 
 from esphome import yaml_util
-from esphome.components.esp32 import KEY_VARIANT, VARIANT_ESP32, VARIANT_ESP32P4
+from esphome.components.esp32 import (
+    KEY_VARIANT,
+    VARIANT_ESP32,
+    VARIANT_ESP32P4,
+    VARIANT_ESP32S2,
+)
 from esphome.components.matter import (
+    CONF_BLUETOOTH_PAIRING,
     CONF_DISCRIMINATOR,
     CONF_ENDPOINT_ID,
     CONF_ENDPOINTS,
@@ -78,6 +84,17 @@ def test_p4_is_rejected(set_core_config: SetCoreConfigCallable) -> None:
         CONFIG_SCHEMA(_config())
 
 
+def test_bluetooth_pairing_depends_on_the_chip(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    set_core_config(
+        PlatformFramework.ESP32_IDF, platform_data={KEY_VARIANT: VARIANT_ESP32S2}
+    )
+    assert CONFIG_SCHEMA(_config())[CONF_BLUETOOTH_PAIRING] is False
+    with pytest.raises(cv.Invalid, match="has no Bluetooth"):
+        CONFIG_SCHEMA(_config(bluetooth_pairing=True))
+
+
 @pytest.mark.usefixtures("esp32")
 def test_endpoint_ids_are_unique() -> None:
     with pytest.raises(cv.Invalid, match="Endpoint ID 2 is used more than once"):
@@ -93,6 +110,10 @@ def test_endpoint_has_exactly_one_entity(endpoint: object) -> None:
         CONFIG_SCHEMA({CONF_ENDPOINTS: [endpoint]})
 
 
+def _use_bluetooth(config: dict[str, Any]) -> None:
+    config["esp32_ble_tracker"] = None
+
+
 def _use_spi_ethernet(config: dict[str, Any]) -> None:
     config.pop("wifi")
     config["esp32"]["variant"] = "esp32c3"
@@ -106,8 +127,19 @@ def _use_spi_ethernet(config: dict[str, Any]) -> None:
     }
 
 
-def test_valid_config(validate: Callable[..., list[str]]) -> None:
-    assert validate(lambda config: None) == []
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda c: None,
+        # The phone sends the Wi-Fi network
+        lambda c: c.update(wifi=None),
+        lambda c: (c["matter"].update(bluetooth_pairing=False), _use_bluetooth(c)),
+    ],
+)
+def test_valid_configs(
+    validate: Callable[..., list[str]], change: Callable[[dict[str, Any]], None]
+) -> None:
+    assert validate(change) == []
 
 
 @pytest.mark.parametrize(
@@ -116,6 +148,14 @@ def test_valid_config(validate: Callable[..., list[str]]) -> None:
         (lambda c: c["esp32"].update(toolchain="platformio"), "ESP-IDF toolchain"),
         (lambda c: (c.pop("wifi"), c.update(network={})), "'wifi:' or 'ethernet:'"),
         (_use_spi_ethernet, "of the original ESP32"),
+        (_use_bluetooth, "ESPHome's own Bluetooth components"),
+        (
+            lambda c: (
+                c["matter"].update(bluetooth_pairing=False),
+                c.update(wifi=None),
+            ),
+            "specify at least an SSID",
+        ),
         (lambda c: c.update(mdns={"disabled": True}), "mDNS"),
         (lambda c: c["sensor"][0].pop("device_class"), "has no device class"),
         (
@@ -155,5 +195,8 @@ def test_generated_code(
     assert "MATTER_PASSCODE" not in defines
 
     options = CORE.data["esp32"]["sdkconfig_options"]
+    # A phone can find the device without the network
+    assert "USE_MATTER_BLUETOOTH" in defines
+    assert options["CONFIG_ENABLE_CHIPOBLE"] is True
     assert options["CONFIG_SUPPORT_TEMPERATURE_MEASUREMENT_CLUSTER"] is True
     assert options["CONFIG_SUPPORT_DOOR_LOCK_CLUSTER"] is False

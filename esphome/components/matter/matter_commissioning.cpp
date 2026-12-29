@@ -19,6 +19,8 @@
 #include <setup_payload/QRCodeSetupPayloadGenerator.h>
 #include <setup_payload/SetupPayload.h>
 
+#include <qrcode.h>
+
 #include <cinttypes>
 #include <cstring>
 
@@ -158,12 +160,42 @@ bool setup_commissioning() {
   return true;
 }
 
-void dump_commissioning_config() {
+// Draws two rows of modules per line with half blocks. The colors are set explicitly, because a QR code has to be dark
+// on light, and the colors of the terminal are unknown.
+static void draw_qr_code_lines(esp_qrcode_handle_t qr_code) {
+  constexpr int BORDER = 4;
+  constexpr const char *const BLOCKS[] = {" ", "\u2580", "\u2584", "\u2588"};
+  constexpr size_t MAX_SIZE = 25;  // Version 2, more than a Matter code needs
+  const int size = esp_qrcode_get_size(qr_code);
+  if (size > static_cast<int>(MAX_SIZE))
+    return;
+  for (int y = -BORDER; y < size + BORDER; y += 2) {
+    char line[(MAX_SIZE + 2 * BORDER) * 3 + 1];
+    size_t length = 0;
+    for (int x = -BORDER; x < size + BORDER; x++) {
+      // Coordinates outside of the code are light
+      const char *block =
+          BLOCKS[esp_qrcode_get_module(qr_code, x, y) | (esp_qrcode_get_module(qr_code, x, y + 1) << 1)];
+      const size_t block_length = strlen(block);
+      memcpy(line + length, block, block_length);
+      length += block_length;
+    }
+    line[length] = '\0';
+    ESP_LOGCONFIG(TAG, "  \033[0;30;47m%s\033[0m", line);
+  }
+}
+
+void dump_commissioning_config(bool draw_qr_code) {
   chip::PayloadContents payload;
   payload.vendorID = CHIP_DEVICE_CONFIG_DEVICE_VENDOR_ID;
   payload.productID = CHIP_DEVICE_CONFIG_DEVICE_PRODUCT_ID;
   payload.commissioningFlow = chip::CommissioningFlow::kStandard;
+#ifdef USE_MATTER_BLUETOOTH
+  payload.rendezvousInformation.SetValue(chip::RendezvousInformationFlags(chip::RendezvousInformationFlag::kBLE,
+                                                                          chip::RendezvousInformationFlag::kOnNetwork));
+#else
   payload.rendezvousInformation.SetValue(chip::RendezvousInformationFlag::kOnNetwork);
+#endif
   payload.discriminator.SetLongValue(s_data_provider.data().discriminator);
   payload.setUpPINCode = s_data_provider.data().passcode;
 
@@ -181,6 +213,15 @@ void dump_commissioning_config() {
                   "  QR code: %s\n"
                   "    https://project-chip.github.io/connectedhomeip/qrcode.html?data=%s",
                   qr_code, qr_code);
+    if (draw_qr_code) {
+      ESP_LOGCONFIG(TAG, "  Scan this code with your phone to add the device, or open the link if it is hard to read:");
+      esp_qrcode_config_t config = ESP_QRCODE_CONFIG_DEFAULT();
+      config.display_func = draw_qr_code_lines;
+      config.max_qrcode_version = 2;
+      if (esp_qrcode_generate(&config, qr_code) != ESP_OK) {
+        ESP_LOGW(TAG, "  Failed to draw the QR code");
+      }
+    }
   }
 }
 

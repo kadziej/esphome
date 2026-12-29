@@ -1,6 +1,8 @@
-# Everything that has a default is left out
+# Everything that has a default is left out. The phone sends the Wi-Fi network.
 esp32:
   toolchain: esp-idf
+
+wifi:
 
 matter:
   endpoints:
@@ -10,6 +12,3 @@ switch:
   - platform: template
     id: matter_only_switch
     optimistic: true
-
-packages:
-  wifi: !include wifi.yaml

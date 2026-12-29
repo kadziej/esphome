@@ -478,7 +478,7 @@ def _has_upstream(config: ConfigType, full_config: ConfigType) -> bool:
 
 
 # Components that save station credentials at run time
-_PROVISIONERS = ("captive_portal", "improv_ble", "improv_serial")
+_PROVISIONERS = ("captive_portal", "improv_ble", "improv_serial", "matter")
 
 
 def wifi_stays_ap_only(config: ConfigType, full_config: ConfigType) -> bool:
@@ -497,9 +497,12 @@ def final_validate(config):
     full_config = fv.full_config.get()
     has_improv = "improv_ble" in full_config
     has_improv_serial = "improv_serial" in full_config
+    has_matter = full_config.get("matter", {}).get("bluetooth_pairing", False)
     has_captive_portal = "captive_portal" in full_config
     has_web_server = "web_server" in full_config
-    if not (has_sta or has_ap or has_dpp or has_improv or has_improv_serial):
+    if not (
+        has_sta or has_ap or has_dpp or has_improv or has_improv_serial or has_matter
+    ):
         raise cv.Invalid(
             "Please specify at least an SSID or an Access Point to create, or configure DPP (Easy Connect)."
         )

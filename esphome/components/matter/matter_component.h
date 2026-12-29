@@ -5,6 +5,9 @@
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 #include "matter_endpoint.h"
+#ifdef USE_MATTER_BLUETOOTH
+#include "matter_wifi.h"
+#endif
 
 #include <atomic>
 
@@ -20,7 +23,8 @@ class MatterComponent final : public Component {
 
   void add_endpoint(MatterEndpoint *endpoint) { this->endpoints_.push_back(endpoint); }
 
-  /// Erase all Matter data, such as the controllers the device is paired with, and restart.
+  /// Erase all Matter data, such as the controllers the device is paired with, and the saved Wi-Fi network. Then
+  /// restart.
   void factory_reset();
   /// Allow another controller to pair with the device by using the original pairing code.
   void open_commissioning_window(uint32_t timeout_s);
@@ -38,11 +42,15 @@ class MatterComponent final : public Component {
  protected:
   static constexpr uint32_t REPORT_RETRY_TIMEOUT = 0;
   static constexpr uint32_t REPORT_RETRY_DELAY_MS = 50;
+  static constexpr uint32_t PAIRING_CODE_INTERVAL_MS = 30000;
 
   bool create_endpoints_();
   void report_();
 
   StaticVector<MatterEndpoint *, MATTER_ENDPOINT_COUNT> endpoints_;
+#ifdef USE_MATTER_BLUETOOTH
+  MatterWiFi wifi_{this};
+#endif
   std::atomic<uint8_t> fabric_count_{0};
   std::atomic<bool> reports_scheduled_{false};
   // Until all endpoints are started, attribute changes come from the values that Matter stored before the last restart.

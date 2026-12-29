@@ -8,8 +8,8 @@ namespace esphome::matter {
 /// Must be called before Matter starts.
 bool setup_commissioning();
 
-/// Log the pairing codes.
-void dump_commissioning_config();
+/// Log the pairing code, and also draw it as a QR code if a phone can scan it to pair the device now.
+void dump_commissioning_config(bool draw_qr_code);
 
 }  // namespace esphome::matter
 #endif

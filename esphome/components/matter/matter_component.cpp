@@ -5,6 +5,9 @@
 #include "esphome/core/log.h"
 #include "esphome/core/preferences.h"
 #include "matter_commissioning.h"
+#ifdef USE_MATTER_WIFI
+#include "esphome/components/wifi/wifi_component.h"
+#endif
 
 #include <esp_matter.h>
 
@@ -127,6 +130,12 @@ void MatterComponent::setup() {
   for (auto *endpoint : this->endpoints_)
     endpoint->start();
   this->disable_loop();
+
+  // The log is often opened after the device has started
+  this->set_interval(PAIRING_CODE_INTERVAL_MS, [this]() {
+    if (!this->is_commissioned())
+      dump_commissioning_config(false);
+  });
 }
 
 // endpoint::create() numbers endpoints in order of creation. Controllers identify an entity by its endpoint ID, so the
@@ -182,6 +191,10 @@ bool MatterComponent::create_endpoints_() {
   esp_matter::cluster_t *information =
       esp_matter::cluster::get(static_cast<uint16_t>(0), chip::app::Clusters::BasicInformation::Id);
   esp_matter::cluster::basic_information::attribute::create_serial_number(information, nullptr, 0);
+#ifdef USE_MATTER_BLUETOOTH
+  if (!this->wifi_.setup())
+    return false;
+#endif
   if (!allow_any_endpoint_id(node))
     return false;
   for (auto *endpoint : this->endpoints_) {
@@ -202,6 +215,10 @@ void MatterComponent::loop() {
   this->disable_loop();
   for (auto *endpoint : this->endpoints_)
     endpoint->apply_if_requested();
+#ifdef USE_MATTER_BLUETOOTH
+  if (this->wifi_.loop())
+    this->enable_loop();
+#endif
 }
 
 void MatterComponent::on_attribute(uint16_t endpoint_id, uint32_t cluster_id, uint32_t attribute_id,
@@ -245,6 +262,9 @@ void MatterComponent::factory_reset() {
     return;
   }
   ESP_LOGW(TAG, "Erasing Matter data and restarting");
+#ifdef USE_MATTER_WIFI
+  wifi::global_wifi_component->forget_saved_sta();
+#endif
   // The SDK restarts the device by itself. The shutdown hooks can't run before that, because they stop mDNS, which the
   // SDK still uses to remove the controllers.
   global_preferences->sync();
@@ -286,7 +306,8 @@ void MatterComponent::dump_config() {
     return;
   }
   ESP_LOGCONFIG(TAG, "  Paired controllers: %u", this->fabric_count_.load());
-  dump_commissioning_config();
+  // Not for a paired device, because the code only works again after enabling pairing
+  dump_commissioning_config(!this->is_commissioned());
   for (auto *endpoint : this->endpoints_)
     endpoint->dump_config();
 }

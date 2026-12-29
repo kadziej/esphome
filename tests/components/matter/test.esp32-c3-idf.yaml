@@ -4,3 +4,6 @@ esp32:
 packages:
   wifi: !include wifi.yaml
   matter: !include common.yaml
+
+matter:
+  bluetooth_pairing: false

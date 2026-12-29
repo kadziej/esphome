@@ -12,8 +12,10 @@ from esphome.components import (
     network,
     sensor,
     switch,
+    wifi,
 )
 from esphome.components.const import CONF_DEVICE_TYPE
+from esphome.components.esp32_ble import NO_BLUETOOTH_VARIANTS
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BINARY_SENSOR,
@@ -68,7 +70,9 @@ DEPENDENCIES = ["esp32", "network"]
 DOMAIN = "matter"
 
 ESP_MATTER_VERSION = "1.6.1~1"
+QRCODE_VERSION = "0.2.0"
 
+CONF_BLUETOOTH_PAIRING = "bluetooth_pairing"
 CONF_COVER = "cover"
 CONF_DISCRIMINATOR = "discriminator"
 CONF_ENDPOINT_ID = "endpoint_id"
@@ -354,6 +358,7 @@ class ResolvedEndpoint:
 class MatterData:
     # Keys are the IDs of the endpoint objects
     endpoints: dict[str, ResolvedEndpoint] = field(default_factory=dict)
+    bluetooth_pairing: bool = False
 
 
 get_data = core_data_accessor(DOMAIN, MatterData)
@@ -480,6 +485,16 @@ def _validate_pairing_code(config: ConfigType) -> ConfigType:
     return config
 
 
+def _validate_bluetooth_pairing(config: ConfigType) -> ConfigType:
+    has_bluetooth = esp32.get_esp32_variant() not in NO_BLUETOOTH_VARIANTS
+    if config.setdefault(CONF_BLUETOOTH_PAIRING, has_bluetooth) and not has_bluetooth:
+        raise cv.Invalid(
+            f"{esp32.get_esp32_variant()} has no Bluetooth",
+            path=[CONF_BLUETOOTH_PAIRING],
+        )
+    return config
+
+
 _name = cv.All(cv.string_strict, cv.Length(min=1, max=MAX_NAME_LENGTH))
 
 CONFIG_SCHEMA = cv.All(
@@ -488,6 +503,7 @@ CONFIG_SCHEMA = cv.All(
             cv.GenerateID(): cv.declare_id(MatterComponent),
             cv.Optional(CONF_PASSCODE): cv.sensitive(_validate_passcode),
             cv.Optional(CONF_DISCRIMINATOR): cv.int_range(min=0, max=0xFFF),
+            cv.Optional(CONF_BLUETOOTH_PAIRING): cv.boolean,
             cv.Optional(CONF_VENDOR_NAME, default="ESPHome"): _name,
             cv.Optional(CONF_PRODUCT_NAME): _name,
             cv.Required(CONF_ENDPOINTS): cv.All(
@@ -498,6 +514,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(cv.COMPONENT_SCHEMA),
     _validate_pairing_code,
+    _validate_bluetooth_pairing,
     # On the ESP32-P4, the SDK depends on a version of esp_wifi_remote that doesn't build with ESP-IDF 6.1
     esp32.only_on_variant(
         unsupported=[esp32.VARIANT_ESP32P4], msg_prefix="The Matter SDK"
@@ -580,7 +597,17 @@ def _final_validate(config: ConfigType) -> None:
             "Controllers find Matter devices with mDNS, so it can't be disabled"
         )
 
+    # Without Wi-Fi there is nothing that a phone could set up
     data = get_data()
+    data.bluetooth_pairing = config[CONF_BLUETOOTH_PAIRING] and CONF_WIFI in full_config
+    if data.bluetooth_pairing and "esp32_ble" in full_config:
+        raise cv.Invalid(
+            "Pairing over Bluetooth can't be combined with ESPHome's own Bluetooth "
+            f"components. Remove them, or set '{CONF_BLUETOOTH_PAIRING}: false' and "
+            "configure the network under 'wifi:'",
+            path=[CONF_BLUETOOTH_PAIRING],
+        )
+
     for index, endpoint in enumerate(config[CONF_ENDPOINTS]):
         with cv.prepend_path([CONF_ENDPOINTS, index]):
             if (resolved := _resolve_endpoint(endpoint)) is not None:
@@ -590,8 +617,46 @@ def _final_validate(config: ConfigType) -> None:
 FINAL_VALIDATE_SCHEMA = _final_validate
 
 
+def _configure_bluetooth() -> None:
+    """Let a phone find the device and send the Wi-Fi network over Bluetooth."""
+    cg.add_define("USE_MATTER_BLUETOOTH")
+    wifi.request_scan_results_listener()
+    wifi.request_wifi_scan_results()
+    esp32.request_bluetooth()
+    esp32.request_software_coexistence()
+
+    # NimBLE needs less memory than Bluedroid. The SDK stops it and releases its memory when the device is paired.
+    for option, value in {
+        "CONFIG_BT_ENABLED": True,
+        "CONFIG_BT_BLUEDROID_ENABLED": False,
+        "CONFIG_BT_NIMBLE_ENABLED": True,
+        "CONFIG_ENABLE_CHIPOBLE": True,
+        "CONFIG_USE_BLE_ONLY_FOR_COMMISSIONING": True,
+        # Espressif's recommendations to save memory:
+        # https://docs.espressif.com/projects/esp-matter/en/latest/esp32/optimizations.html
+        # Only one phone connects to the device, the device never looks for others, and Matter has its own encryption.
+        "CONFIG_BT_NIMBLE_MAX_CONNECTIONS": 1,
+        "CONFIG_BT_NIMBLE_ROLE_CENTRAL": False,
+        "CONFIG_BT_NIMBLE_ROLE_OBSERVER": False,
+        "CONFIG_BT_NIMBLE_MAX_CCCDS": 2,
+        "CONFIG_BT_NIMBLE_SECURITY_ENABLE": False,
+        "CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT": False,
+        "CONFIG_BT_NIMBLE_WHITELIST_SIZE": 1,  # NOLINT
+        "CONFIG_BT_NIMBLE_GATT_MAX_PROCS": 1,
+        "CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT": 10,
+        "CONFIG_BT_NIMBLE_MSYS_1_BLOCK_SIZE": 100,
+        "CONFIG_BT_NIMBLE_MSYS_2_BLOCK_COUNT": 4,
+        "CONFIG_BT_NIMBLE_ENABLE_CONN_REATTEMPT": False,
+    }.items():
+        esp32.add_idf_sdkconfig_option(option, value)
+    if esp32.get_esp32_variant() == esp32.VARIANT_ESP32:
+        esp32.add_idf_sdkconfig_option("CONFIG_BTDM_CTRL_MODE_BLE_ONLY", True)
+        esp32.add_idf_sdkconfig_option("CONFIG_BTDM_CTRL_BLE_MAX_CONN", 1)
+
+
 def _configure_sdk(clusters: set[str]) -> None:
     esp32.add_idf_component(name="espressif/esp_matter", ref=ESP_MATTER_VERSION)
+    esp32.add_idf_component(name="espressif/qrcode", ref=QRCODE_VERSION)
     # The name of the component that the SDK links the application to. ESP-IDF projects normally use "main".
     cg.add_cmake_arg("EXECUTABLE_COMPONENT_NAME", "src")
 
@@ -607,11 +672,14 @@ def _configure_sdk(clusters: set[str]) -> None:
     esp32.require_mbedtls_tls_extras(("CONFIG_MBEDTLS_CCM_C",))
     esp32.add_idf_sdkconfig_option("CONFIG_MBEDTLS_HKDF_C", True)
 
-    # Network. ESPHome connects to it, so the device is paired over the network instead of Bluetooth.
+    # Network. ESPHome connects to it, also if a phone sends the Wi-Fi network over Bluetooth.
     interfaces = network.configured_interfaces()
     has_wifi = network.INTERFACE_WIFI_STA in interfaces
     has_ethernet = network.INTERFACE_ETHERNET in interfaces
-    esp32.add_idf_sdkconfig_option("CONFIG_ENABLE_CHIPOBLE", False)
+    if get_data().bluetooth_pairing:
+        _configure_bluetooth()
+    else:
+        esp32.add_idf_sdkconfig_option("CONFIG_ENABLE_CHIPOBLE", False)
     esp32.add_idf_sdkconfig_option("CONFIG_ENABLE_MATTER_OVER_THREAD", False)
     esp32.add_idf_sdkconfig_option("CONFIG_ENABLE_WIFI_AP", False)
     esp32.add_idf_sdkconfig_option("CONFIG_ENABLE_WIFI_STATION", has_wifi)
