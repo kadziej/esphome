@@ -553,6 +553,8 @@ class WiFiComponent final : public Component {
   void save_wifi_sta(const std::string &ssid, const std::string &password);
   void save_wifi_sta(const char *ssid, const char *password);
   void save_wifi_sta(StringRef ssid, StringRef password) { this->save_wifi_sta(ssid.c_str(), password.c_str()); }
+  /// Erase the network that save_wifi_sta() saved. The next start uses the configured networks again.
+  void forget_saved_sta();
 
   // ========== INTERNAL METHODS ==========
   // (In most use cases you won't need these)

@@ -761,7 +761,8 @@ void WiFiComponent::start() {
   this->set_last_connected_(App.get_loop_component_start_time());
 
   SavedWifiSettings save{};
-  if (this->pref_.load(&save)) {
+  // The SSID is empty after forget_saved_sta()
+  if (this->pref_.load(&save) && save.ssid[0] != '\0') {
     ESP_LOGD(TAG, "Loaded settings: %s", save.ssid);
 
     WiFiAP sta{};
@@ -879,7 +880,11 @@ void WiFiComponent::loop() {
   }
 #endif  // USE_WIFI_AP_START_TRIGGER || USE_WIFI_AP_STOP_TRIGGER
 
-  if (this->has_sta()) {
+  if (!this->has_sta()) {
+    // Without a network there is nothing to connect to yet. Otherwise a device that gets its first network at run time,
+    // after more than reboot_timeout, would reboot before it can connect.
+    this->set_last_connected_(now);
+  } else {
 #if defined(USE_WIFI_CONNECT_TRIGGER) || defined(USE_WIFI_DISCONNECT_TRIGGER)
     if (this->is_connected() != this->handled_connected_state_) {
 #ifdef USE_WIFI_DISCONNECT_TRIGGER
@@ -1344,6 +1349,12 @@ void WiFiComponent::save_wifi_sta(const char *ssid, const char *password) {
     });
   }
 #endif
+}
+
+void WiFiComponent::forget_saved_sta() {
+  SavedWifiSettings save{};
+  if (this->pref_.save(&save))
+    this->pref_.sync();
 }
 
 void WiFiComponent::start_connecting(const WiFiAP &ap) {
